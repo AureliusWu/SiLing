@@ -56,11 +56,37 @@ def call(connection, path, payload=None):
         return json.loads(response.read())
 
 
+def autostart_registered() -> bool:
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"
+        ) as key:
+            winreg.QueryValueEx(key, "SiLing")
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def wait_for_uninstall(voice: Path, desktop: Path) -> None:
+    # NSIS runs a temporary uninstaller after the original process exits.
+    # Tauri deletes the binaries before the post-uninstall registry hook runs.
+    until = time.monotonic() + 30
+    while True:
+        binaries_removed = not voice.exists() and not desktop.exists()
+        if binaries_removed and not autostart_registered():
+            return
+        if time.monotonic() >= until:
+            if not binaries_removed:
+                raise AssertionError("installed binaries survived uninstall")
+            raise AssertionError("autostart registry entry survived uninstall")
+        time.sleep(0.2)
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("isolated Windows GitHub runner required")
-    import winreg
-
     (installer,) = Path("apps/desktop/src-tauri/target/release/bundle/nsis").glob("*-setup.exe")
     result = {"hardware_acceptance": "NOT_VERIFIED"}
     with tempfile.TemporaryDirectory(prefix="siling-install-") as temporary:
@@ -124,18 +150,7 @@ def main():
         report.write_text(json.dumps(native, indent=2), "utf-8")
         (uninstaller,) = folder.glob("*uninstall*.exe")
         subprocess.run([str(uninstaller), "/S"], check=True, timeout=60)
-        until = time.monotonic() + 30
-        while voice.exists() and time.monotonic() < until:
-            time.sleep(0.2)
-        assert not voice.exists() and not desktop.exists()
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"
-            ) as key:
-                winreg.QueryValueEx(key, "SiLing")
-            raise AssertionError("autostart registry entry survived uninstall")
-        except FileNotFoundError:
-            pass
+        wait_for_uninstall(voice, desktop)
         result["silent_uninstall"] = result["autostart_cleanup"] = True
     Path(".evidence/windows-install.json").write_text(json.dumps(result, indent=2), "utf-8")
     print("PASS: installer, native restart/mini/diagnostics, orphan and autostart cleanup")

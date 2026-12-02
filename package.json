@@ -7,6 +7,7 @@
     "dev": "npm run dev -w apps/desktop",
     "build": "npm run build -w apps/desktop && node scripts/copy-web.mjs",
     "typecheck": "npm run typecheck -w apps/desktop",
+    "test:ui": "node --test scripts/test-ui-actions.mjs",
     "lint": "npm run typecheck",
     "tauri": "npm run tauri -w apps/desktop"
   },
