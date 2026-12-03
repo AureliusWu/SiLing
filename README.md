@@ -8,7 +8,7 @@
 
 ## Windows 安装与首次启动
 
-从 [Releases](https://github.com/AureliusWu/SiLing/releases) 获取已发布候选版；开发构建见
+从 [v0.4.0-rc.1 预发行](https://github.com/AureliusWu/SiLing/releases/tag/v0.4.0-rc.1) 获取已发布候选版；开发构建见
 [Actions](https://github.com/AureliusWu/SiLing/actions/workflows/ci.yml)。Artifact 需登录并保留 30 天。
 候选包未签名，包含便携版、`installer/` 内 NSIS 安装程序、样本、证据和 SHA-256。
 
@@ -64,7 +64,7 @@ NSIS 安装版也需在安装目录执行 `SiLing-Voice.exe models download`。
 
 ## 从源码启动
 
-目标 Windows 11 x64，Python 3.12、Node 22+。无需 Rust 可先测试相同网页界面和语音服务。
+目标 Windows 11 x64，Python 3.12、Node.js 22.12+。无需 Rust 可先测试相同网页界面和语音服务。
 
 ```powershell
 git clone https://github.com/AureliusWu/SiLing.git
@@ -96,6 +96,10 @@ npm run build
 真实模型测试需安装模型并设置 `SILING_TEST_MODELS=1`、`SILING_TEST_TTS=1`、
 `SILING_TEST_FIXTURES` 指向 CI 合成样本。缺失时明确 SKIP，不能据此声称模型通过。
 样本来自 Kokoro 合成；[Windows 实机步骤](docs/windows-acceptance.md) 单独记录硬件结果。
+
+## 维护者入口
+
+修改前先读 [AGENTS.md](AGENTS.md)，其中列出锁定依赖、验证命令及隐私与权限边界。
 
 ## 常见故障
 
