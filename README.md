@@ -34,7 +34,7 @@ NSIS 安装版也需在安装目录执行 `SiLing-Voice.exe models download`。
    `http://127.0.0.1:11434/v1`，模型 ID 必须是你已安装的模型。司聆不会安装 Ollama 或其模型。
    OpenAI 兼容云服务填写 HTTPS 地址与模型 ID，并同意发送转写文本/上下文，可能产生费用。
    API Key 在 Windows 用当前用户 DPAPI 加密保存；也可显式设置 `SILING_API_KEY`。
-   Key 不返回界面、不写设置或诊断包。`.env.example` 仅为说明，不自动加载。
+   Key 不返回界面、不写设置或诊断包。[环境变量参考](.env.example)列出了进程环境可用的覆盖项。
 2. 中文神经网络播报：运行 `Install-Chinese-TTS.cmd` 或 `SiLing-Voice.exe tts download`，
    额外下载约 147 MB，设置中选择 Kokoro。系统 TTS 模式需要已安装中文语音；
    Kokoro 失败时会尝试系统中文语音，无可用声音时保留文字并显示错误。
@@ -65,6 +65,7 @@ NSIS 安装版也需在安装目录执行 `SiLing-Voice.exe models download`。
 ## 从源码启动
 
 目标 Windows 11 x64，Python 3.12、Node.js 22.12+。无需 Rust 可先测试相同网页界面和语音服务。
+从根目录安装依赖。Python 锁文件分别覆盖运行环境和开发环境，npm 工作区共用根目录的 `package-lock.json`。
 
 ```powershell
 git clone https://github.com/AureliusWu/SiLing.git
@@ -97,9 +98,19 @@ npm run build
 `SILING_TEST_FIXTURES` 指向 CI 合成样本。缺失时明确 SKIP，不能据此声称模型通过。
 样本来自 Kokoro 合成；[Windows 实机步骤](docs/windows-acceptance.md) 单独记录硬件结果。
 
+如需运行 CI 同款浏览器检查，安装 Chromium 后从仓库根目录运行 `node scripts/ui_smoke.cjs`。
+先执行 `npm run build`。用 `PYTHON` 指向已安装语音服务的虚拟环境。
+
+```powershell
+npx --no-install playwright install chromium
+$env:PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+node scripts/ui_smoke.cjs
+```
+
 ## 维护者入口
 
 修改前先读 [AGENTS.md](AGENTS.md)，其中列出锁定依赖、验证命令及隐私与权限边界。
+完整验证步骤见 [SiLing CI](.github/workflows/ci.yml)。
 
 ## 常见故障
 

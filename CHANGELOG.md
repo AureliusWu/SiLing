@@ -1,5 +1,10 @@
 # Changelog
 
+## 未发布
+
+- 浏览器冒烟检查使用根目录 npm 锁文件固定 Playwright 及其依赖。
+- 打包脚本从自身位置解析前端构建产物和服务静态目录。
+
 ## 0.4.0 RC — 2026-11-13（R2 → R3 → R4）
 
 - R2：可切换 AI Provider、DPAPI Key、Kokoro 中文 TTS/系统语音兜底、多轮上下文、超时/取消/PTT。
