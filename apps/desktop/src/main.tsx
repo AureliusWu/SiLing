@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
 import type {Device, Settings, Status, VoiceEvent, ToolConfig, Target} from "../../../packages/contracts";
 import {api, connect, exitDesktop, inDesktop, toggleMini, exportDiagnostics} from "./api";
+import {PushToTalk} from "./PushToTalk";
 import "./style.css";
 
 const labels = {IDLE: "等待唤醒", WAKE_DETECTED: "已唤醒", LISTENING: "正在听你说", TRANSCRIBING: "正在本地转写", THINKING: "正在思考", ACTING: "等待工具处理", SPEAKING: "正在播报", MUTED: "麦克风已释放", ERROR: "需要处理", STOPPING: "正在停止"};
@@ -40,7 +41,6 @@ function App() {
   const mounted = useRef(true);
   const changed = useRef(false);
   const revision = useRef(0);
-  const pttStart = useRef<Promise<void>>(Promise.resolve());
   const toolChanged = useRef(false);
   const epoch = useRef(-1);
   const connectionFault = useRef(false);
@@ -138,7 +138,16 @@ function App() {
     setTarget({id:"",label:"",path:""});
   }
   const mini = new URLSearchParams(window.location.search).get("view") === "mini";
-  if (mini) return <main className="mini-window"><div data-tauri-drag-region className="mini-title">司聆 · {status ? labels[status.state] : "连接中"}</div><div className="meter"><i style={{width:`${(status?.level || 0)*100}%`}}/></div><div className="actions"><button onClick={() => void control(status?.running ? "mute" : "start")}>{status?.running ? "静音" : "监听"}</button><button onPointerDown={e => {e.currentTarget.setPointerCapture(e.pointerId);pttStart.current=control("ptt_start");}} onPointerUp={() => {void pttStart.current.then(() => control("ptt_stop"));}} onPointerCancel={() => void control("cancel")}>按住说话</button><button onClick={() => void control("cancel")}>停止</button></div><small>{status?.cloud ? "云端 AI · 音频本地" : "本地语音"}</small></main>;
+  if (mini) return <main className="mini-window">
+    <div data-tauri-drag-region className="mini-title" aria-live="polite">司聆 · {status ? labels[status.state] : "连接中"}</div>
+    <div className="meter"><i style={{width:`${(status?.level || 0)*100}%`}}/></div>
+    <div className="actions">
+      <button disabled={!ready || busy} onClick={() => void control(status?.running ? "mute" : "start")}>{status?.running ? "静音" : "监听"}</button>
+      <PushToTalk ready={ready} control={control} mini/>
+      <button disabled={!ready || busy} onClick={() => void control("cancel")}>停止</button>
+    </div>
+    <small>{status?.cloud ? "云端 AI · 音频本地" : "本地语音"}</small>
+  </main>;
   const listening = status?.state === "IDLE" || status?.state === "LISTENING";
   return <main>
     <header><div><span className="eyebrow">SiLing · 0.4.0</span><h1>司聆</h1></div><span className="privacy">{status?.cloud ? "● 云端 AI · 本地语音" : "● 本地语音处理"}</span></header>
@@ -152,7 +161,7 @@ function App() {
         <button className="primary" disabled={!ready || busy} onClick={() => void control(status?.running ? "mute" : "start")}>{status?.running ? "静音并释放麦克风" : "开始监听"}</button>
         <button disabled={!ready || busy || status?.state !== "IDLE"} onClick={() => void control("wake")}>手动唤醒</button>
         <button disabled={!ready || busy || !status?.running} onClick={() => void control("cancel")}>取消本次</button>
-        <button disabled={!ready} onPointerDown={e => {e.currentTarget.setPointerCapture(e.pointerId); pttStart.current = control("ptt_start");}} onPointerUp={() => {void pttStart.current.then(() => control("ptt_stop"));}} onPointerCancel={() => {void pttStart.current.then(() => control("cancel"));}} onKeyDown={e => {if (e.code === "Space" && !e.repeat) {e.preventDefault(); pttStart.current = control("ptt_start");}}} onKeyUp={e => {if (e.code === "Space") {e.preventDefault(); void pttStart.current.then(() => control("ptt_stop"));}}}>按住说话 / 打断</button>
+        <PushToTalk ready={ready} control={control}/>
       </div>
     </section>
     {error && <div role="alert" className="error">{errors[error] || error}</div>}
