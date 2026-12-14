@@ -164,6 +164,9 @@ test("a delayed main-window release cannot stop a new mini-window capture", {tim
   await primaryButton.focus();
   await primary.keyboard.down("Space");
   const initial = await eventually(status, s => s.state === "LISTENING", "main window did not start");
+  // The mini view may still show its initial MUTED snapshot. Observe the
+  // prior hold first, so a later MUTED label proves it consumed the new epoch.
+  await mini.locator(".mini-title").filter({hasText: "正在听你说"}).waitFor();
   await primary.keyboard.up("Space");
   await eventually(async () => releasePayload, Boolean, "main window did not send its release");
   assert.equal(releasePayload.action, "ptt_stop");
@@ -176,8 +179,14 @@ test("a delayed main-window release cannot stop a new mini-window capture", {tim
   await eventually(() => mini.locator(".mini-title").innerText(),
     title => title.includes("麦克风已释放"), "mini window did not observe the restarted capture: " +
     await mini.locator(".mini-title").innerText());
+  await mini.bringToFront();
+  const miniStart = mini.waitForResponse(r => r.url().endsWith("/api/control") &&
+    r.request().postDataJSON().action === "ptt_start");
   await miniButton.hover();
   await mini.mouse.down();
+  const accepted = await miniStart;
+  assert.equal(accepted.request().postDataJSON().capture_epoch, muted.capture_epoch);
+  assert.equal(accepted.status(), 200);
   const active = await eventually(status, s => s.state === "LISTENING", "mini window did not start");
   assert.equal(active.capture_epoch, muted.capture_epoch);
   const oldResponse = primary.waitForResponse(r => r.url().endsWith("/api/control") &&
