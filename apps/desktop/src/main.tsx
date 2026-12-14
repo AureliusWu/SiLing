@@ -1,6 +1,6 @@
-import {useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import type {Device, Settings, Status, VoiceEvent, ToolConfig, Target} from "../../../packages/contracts";
+import type {Device, GestureAction, Settings, Status, VoiceEvent, ToolConfig, Target} from "../../../packages/contracts";
 import {api, connect, exitDesktop, inDesktop, toggleMini, exportDiagnostics} from "./api";
 import {PushToTalk} from "./PushToTalk";
 import "./style.css";
@@ -61,6 +61,7 @@ function App() {
         if (next.event_id < cursor.current) cursor.current = 0;
         else cursor.current = next.event_id;
         setStatus(next);
+        setReady(true);
         if (connectionFault.current) {setError(""); connectionFault.current = false;}
         if (epoch.current !== next.privacy_epoch) {setMessages([]); epoch.current = next.privacy_epoch;}
         if (!toolChanged.current) setTools(next.tools.config);
@@ -72,6 +73,7 @@ function App() {
         }
       } catch (e) {
         if (mounted.current) {
+          setReady(false);
           setError(e instanceof Error ? e.message : String(e)); connectionFault.current = true;
           if (inDesktop()) {try {await connect();} catch { /* host supervisor reports retry state */ }}
         }
@@ -80,7 +82,6 @@ function App() {
     }
     connect().then(async () => {
       if (!mounted.current) return;
-      setReady(true);
       await refreshDevices();
       await poll();
     }).catch(e => setError(String(e.message)));
@@ -96,6 +97,17 @@ function App() {
     } catch (e) {setError(e instanceof Error ? e.message : String(e));}
     finally {setBusy(false);}
   }
+  const gestureControl = useCallback(async (action: GestureAction, gesture: string, captureEpoch: string) => {
+    try {
+      await api("control", "POST", {action, gesture, capture_epoch: captureEpoch});
+    } catch (e) {
+      if (action === "ptt_start" && mounted.current) {
+        const reason = e instanceof Error ? e.message : String(e);
+        setError(reason === "PTT_CAPTURE_CHANGED" ? "采集已重新连接，请松开后重试。" : reason);
+      }
+      throw e;
+    }
+  }, []);
   function edit(patch: Partial<Settings>) {
     revision.current += 1;
     changed.current = true; if (settings) setSettings({...settings, ...patch});
@@ -143,7 +155,7 @@ function App() {
     <div className="meter"><i style={{width:`${(status?.level || 0)*100}%`}}/></div>
     <div className="actions">
       <button disabled={!ready || busy} onClick={() => void control(status?.running ? "mute" : "start")}>{status?.running ? "静音" : "监听"}</button>
-      <PushToTalk ready={ready} control={control} mini/>
+      <PushToTalk ready={ready && status?.state !== "ERROR"} captureEpoch={status?.capture_epoch} control={gestureControl} mini/>
       <button disabled={!ready || busy} onClick={() => void control("cancel")}>停止</button>
     </div>
     <small>{status?.cloud ? "云端 AI · 音频本地" : "本地语音"}</small>
@@ -161,7 +173,7 @@ function App() {
         <button className="primary" disabled={!ready || busy} onClick={() => void control(status?.running ? "mute" : "start")}>{status?.running ? "静音并释放麦克风" : "开始监听"}</button>
         <button disabled={!ready || busy || status?.state !== "IDLE"} onClick={() => void control("wake")}>手动唤醒</button>
         <button disabled={!ready || busy || !status?.running} onClick={() => void control("cancel")}>取消本次</button>
-        <PushToTalk ready={ready} control={control}/>
+        <PushToTalk ready={ready && status?.state !== "ERROR"} captureEpoch={status?.capture_epoch} control={gestureControl}/>
       </div>
     </section>
     {error && <div role="alert" className="error">{errors[error] || error}</div>}

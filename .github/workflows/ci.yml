@@ -26,6 +26,7 @@ jobs:
       - run: python -m pip install --no-deps --no-build-isolation -e .
       - run: npm ci && npm run test:ui && npm run typecheck && npm run build
       - run: npx --no-install playwright install --with-deps chromium
+      - run: node --test scripts/test-ptt.cjs
       - run: node scripts/ui_smoke.cjs
       - uses: actions/upload-artifact@v4
         if: always()
