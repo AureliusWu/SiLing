@@ -58,6 +58,7 @@ class Engine:
         self.sequence = 0
         self.cancelled_audio = False
         self.ptt = False
+        self.ptt_owner: str | None = None
         self._clear_recording()
 
     def _clear_recording(self) -> None:
@@ -78,13 +79,18 @@ class Engine:
             }
         )
 
+    def _clear_ptt(self) -> None:
+        self.ptt = False
+        self.ptt_owner = None
+
     def start(self) -> None:
+        self._clear_ptt()
         self._clear_recording()
         self.backend.reset()
         self.transition(State.IDLE)
 
     def cancel(self, mute: bool = False) -> None:
-        self.ptt = False
+        self._clear_ptt()
         self.cancelled_audio = True
         self._clear_recording()
         self.backend.reset()
@@ -103,17 +109,19 @@ class Engine:
         self.transition(State.LISTENING)
 
     def fail(self, code: str) -> None:
+        self._clear_ptt()
         self._clear_recording()
         self.emit({"type": "error", "code": code})
         self.transition(State.ERROR, code)
 
-    def begin_ptt(self) -> None:
+    def begin_ptt(self, gesture: str | None = None) -> None:
         self.wake(manual=True)
         self.ptt = self.state == State.LISTENING
+        self.ptt_owner = gesture if self.ptt else None
 
     def end_ptt(self) -> None:
         if self.ptt and self.state == State.LISTENING:
-            self.ptt = False
+            self._clear_ptt()
             self._finish("push_to_talk_release")
 
     def feed(self, frame: Audio) -> None:

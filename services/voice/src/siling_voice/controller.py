@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import queue
+import secrets
 import threading
 import time
 from collections import deque
@@ -19,6 +20,8 @@ from .secrets import KeyStore
 from .tools import ToolService
 from .windows import get_autostart
 
+PTT_ACTIONS = frozenset({"ptt_start", "ptt_stop", "ptt_cancel"})
+
 
 class Controller:
     def __init__(self, settings: Settings, models: Path, demo: bool = False) -> None:
@@ -26,7 +29,7 @@ class Controller:
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.cancel_output = threading.Event()
-        self.commands: queue.Queue[str] = queue.Queue(maxsize=16)
+        self.commands: queue.Queue[tuple[str, str | None, str | None]] = queue.Queue(maxsize=16)
         self.thread: threading.Thread | None = None
         self.mic: Microphone | None = None
         self.state = State.MUTED.value
@@ -34,6 +37,8 @@ class Controller:
         self.metrics: deque[dict[str, Any]] = deque(maxlen=100)
         self.counter = 0
         self.privacy_epoch = 0
+        self.capture_epoch = secrets.token_hex(16)
+        self._recent_gestures: deque[str] = deque(maxlen=128)
         self.level = 0.0
         self.loading = False
         self.keys = KeyStore()
@@ -85,6 +90,7 @@ class Controller:
                 "running": self.audio_running,
                 "context_messages": len(self.dialogue.history),
                 "privacy_epoch": self.privacy_epoch,
+                "capture_epoch": self.capture_epoch,
                 "tools": self.tools.snapshot(),
                 "autostart": get_autostart(),
             }
@@ -109,6 +115,7 @@ class Controller:
         with self.lock:
             mic, self.mic = self.mic, None
             self.state, self.level = "MUTED", 0.0
+            self._reset_capture_scope()
             self.events.clear()
             self.privacy_epoch += 1
         if mic is not None:
@@ -127,25 +134,56 @@ class Controller:
         self.cancel_output.clear()
         self.emit({"type": "transcript", "text": text, "source": "keyboard"})
 
-    def command(self, action: str) -> None:
-        if action not in {"wake", "cancel", "ptt_start", "ptt_stop"}:
+    def command(
+        self, action: str, *, gesture: str | None = None, capture_epoch: str | None = None
+    ) -> None:
+        if action not in {"wake", "cancel"} | PTT_ACTIONS:
             raise ValueError("UNKNOWN_ACTION")
-        if action in {"cancel", "wake", "ptt_start"}:
-            if self.dialogue.active:
-                self.dialogue.cancel()
-            if action in {"cancel", "ptt_start"}:
-                self.cancel_output.set()
-        if not self.audio_running:
-            if action in {"ptt_start", "wake"}:
-                self.start()
-            elif action == "cancel" and self.dialogue.active:
-                return
-            else:
-                raise RuntimeError("NOT_LISTENING")
-        try:
-            self.commands.put_nowait(action)
-        except queue.Full as error:
-            raise RuntimeError("CONTROL_BUSY") from error
+        with self.lock:
+            if action in PTT_ACTIONS:
+                if gesture is None or capture_epoch is None:
+                    raise ValueError("PTT_GESTURE_REQUIRED")
+                if capture_epoch != self.capture_epoch:
+                    if action == "ptt_start":
+                        raise RuntimeError("PTT_CAPTURE_CHANGED")
+                    return  # A delayed release cannot affect a new capture.
+                if action == "ptt_start" and gesture in self._recent_gestures:
+                    return  # A transport retry is not a new press.
+                if action != "ptt_start" and not self.audio_running:
+                    self._remember_gesture(gesture)
+                    return
+            if action in {"cancel", "wake", "ptt_start"}:
+                if self.dialogue.active:
+                    self.dialogue.cancel()
+                if action in {"cancel", "ptt_start"}:
+                    self.cancel_output.set()
+            if not self.audio_running:
+                if action in {"ptt_start", "wake"}:
+                    self.start()
+                elif action == "cancel" and self.dialogue.active:
+                    return
+                else:
+                    raise RuntimeError("NOT_LISTENING")
+            try:
+                self.commands.put_nowait((action, gesture, capture_epoch))
+            except queue.Full as error:
+                raise RuntimeError("CONTROL_BUSY") from error
+            if action in PTT_ACTIONS and gesture is not None:
+                self._remember_gesture(gesture)
+
+    def _remember_gesture(self, gesture: str) -> None:
+        # Called under lock. A release that reached us before a timed-out start
+        # also marks that ID; a later retry cannot make it the new owner.
+        if gesture not in self._recent_gestures:
+            self._recent_gestures.append(gesture)
+
+    def _reset_capture_scope(self) -> None:
+        self.capture_epoch = secrets.token_hex(16)
+        self._recent_gestures.clear()
+
+    def _capture_failed(self) -> None:
+        with self.lock:
+            self._reset_capture_scope()
 
     def update(self, settings: Settings) -> None:
         self.mute()
@@ -176,20 +214,22 @@ class Controller:
     def _commands(self, engine: Engine) -> None:
         while True:
             try:
-                action = self.commands.get_nowait()
+                action, gesture, capture_epoch = self.commands.get_nowait()
             except queue.Empty:
                 return
-            if action == "cancel":
+            if action in PTT_ACTIONS and capture_epoch != self.capture_epoch:
+                continue  # Queued before the capture failed or was restarted.
+            if action == "cancel" or (action == "ptt_cancel" and engine.ptt_owner == gesture):
                 engine.cancel()
                 self.cancel_output.clear()
             elif action in {"wake", "ptt_start"}:
                 engine.cancel()
                 self.cancel_output.clear()
                 if action == "ptt_start":
-                    engine.begin_ptt()
+                    engine.begin_ptt(gesture)
                 else:
                     engine.wake(manual=True)
-            elif action == "ptt_stop":
+            elif action == "ptt_stop" and engine.ptt_owner == gesture:
                 engine.end_ptt()
 
     def _run(self) -> None:
@@ -256,15 +296,18 @@ class Controller:
                     if self.stop_event.is_set():
                         break
                     failures += 1
+                    self._capture_failed()
                     engine.fail(error.code)
                     self.stop_event.wait(0.5 * failures)
                 finally:
                     with self.lock:
                         self.mic = None
         except ValueError:
+            self._capture_failed()
             self.emit({"type": "error", "code": "MODELS_OR_KEYWORD_INVALID"})
             self.emit({"type": "state", "state": "ERROR"})
         except Exception:
+            self._capture_failed()
             self.emit({"type": "error", "code": "ENGINE_INIT_OR_RUNTIME_FAILED"})
             self.emit({"type": "state", "state": "ERROR"})
         finally:

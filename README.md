@@ -25,7 +25,7 @@ NSIS 安装版也需在安装目录执行 `SiLing-Voice.exe models download`。
 首次模型下载约 197 MB；安装包不包含权重。运行时不静默下载。
 默认保持静音、关闭 AI/播报/自启动。点击「开始监听」，等待模型加载完毕，说「你好司聆」，
 提示音后说一句中文；仅转写模式会显示文本后恢复待机。
-按住说话可绕过 KWS；鼠标/触摸或聚焦按钮后按空格，松开结束录音。
+主窗口和悬浮窗都支持按住说话，绕过 KWS。用鼠标或触摸按住按钮，也可以聚焦后按住空格。松开结束录音，按 Esc 或切换窗口可取消本次录音。
 只检查界面、不使用麦克风：`SiLing-Voice.exe serve --demo`，界面明确标注模拟。
 
 ## AI、中文播报与工具
@@ -100,6 +100,7 @@ npm run build
 
 如需运行 CI 同款浏览器检查，安装 Chromium 后从仓库根目录运行 `node scripts/ui_smoke.cjs`。
 先执行 `npm run build`。用 `PYTHON` 指向已安装语音服务的虚拟环境。
+按住说话和长文本布局可单独用 `node --test scripts/test-ptt.cjs` 检查。该测试使用模拟响应，无需启动语音服务。
 
 ```powershell
 npx --no-install playwright install chromium

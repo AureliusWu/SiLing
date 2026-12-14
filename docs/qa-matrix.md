@@ -15,6 +15,7 @@
 | 真实 ASR→mock LLM→真实 TTS | PASS | 连续3轮，Kokoro 原生中文 PCM 输出到测试 sink；无实际智能服务或声卡替代声明 |
 | TTS/HTTP 取消与失败 | PASS | 原生生成回调取消，分块播放取消，HTTP 错误/超时/响应限额、状态恢复 |
 | PTT / 静音 / 历史 | PASS | 持按无静音截断、松开结束、有界时限、晚到结果抑制、默认不保存历史 |
+| 两窗口 PTT / 采集重连 | PASS（自动化） | `node --test scripts/test-ptt.cjs`：主窗与悬浮窗对接本机真实 API，使用模拟音频。旧窗晚到松开不得结束新一代采集中的录音；同代旧手势亦不可重新接管。实体 Windows 麦克风与扬声器仍按 windows-acceptance.md 标为 NOT_VERIFIED。 |
 | Key / 云端同意 | PASS | DPAPI Windows 用例；配置/错误不回显 SecretStr；HTTPS、云同意、loopback 与重定向边界 |
 | 工具边界 | PASS | 拒绝任意命令/路径/解释器、严格音量参数、票据单次使用/拒绝/过期、执行前路径复核、只读免 LLM |
 | 诊断隐私 | PASS | 敏感 Key/正文/路径/唤醒词注入不出现在诊断 ZIP，401 鉴权，仅 diagnostics.json |

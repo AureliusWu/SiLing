@@ -10,12 +10,13 @@ export interface Settings {
   tool_policy: "off" | "ask" | "trusted";
 }
 export interface VoiceEvent {id: number; type: string; state?: VoiceState; text?: string; reason?: string; code?: string; asr_ms?: number; at: number; session?: number}
+export type GestureAction = "ptt_start" | "ptt_stop" | "ptt_cancel";
 export interface Status {
   state: VoiceState; mode: "demo" | "local"; cloud: boolean; level: number; loading: boolean;
   hardware_acceptance: "NOT_VERIFIED"; settings: Settings; event_id: number;
   events: VoiceEvent[]; running: boolean; models_installed: boolean;
   dialogue_active: boolean; api_key_configured: boolean; context_messages: number;
-  privacy_epoch: number; autostart: boolean; tools: {config: ToolConfig; policy: string; pending: PendingTool[]; audit: unknown[]};
+  privacy_epoch: number; capture_epoch: string; autostart: boolean; tools: {config: ToolConfig; policy: string; pending: PendingTool[]; audit: unknown[]};
 }
 export interface Target {id: string; label: string; path: string}
 export interface ToolConfig {apps: Target[]; folders: Target[]}

@@ -12,7 +12,7 @@ export async function connect(): Promise<void> {
     connection = {url, token};
     sessionStorage.setItem("siling-token", token);
     sessionStorage.setItem("siling-api", url);
-    if (window.location.hash) history.replaceState(null, "", window.location.pathname);
+    if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
   }
   if (!connection.token) throw new Error("请通过 SiLing 启动器打开界面，以取得本机会话授权");
 }

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 from . import __version__
 from .audio import AudioFailure
 from .config import Settings
-from .controller import Controller
+from .controller import PTT_ACTIONS, Controller
 from .diagnostics import diagnostic_zip, safe_report
 from .tools import ToolConfig
 from .windows import discover_apps, set_autostart
@@ -26,6 +26,8 @@ from .windows import discover_apps, set_autostart
 
 class Action(BaseModel):
     action: str
+    gesture: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    capture_epoch: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 class Message(BaseModel):
@@ -124,6 +126,10 @@ def create_app(controller: Controller, token: str | None = None) -> FastAPI:
 
     @app.post("/api/control", dependencies=secured)
     def control(body: Action) -> dict[str, bool]:
+        if body.action not in PTT_ACTIONS and (
+            body.gesture is not None or body.capture_epoch is not None
+        ):
+            raise HTTPException(400, "UNEXPECTED_PTT_SCOPE")
         try:
             if body.action == "start":
                 controller.start()
@@ -135,10 +141,14 @@ def create_app(controller: Controller, token: str | None = None) -> FastAPI:
                 controller.mute()
                 if hasattr(app.state, "shutdown"):
                     app.state.shutdown()
-            elif body.action in {"wake", "cancel", "ptt_start", "ptt_stop"}:
-                controller.command(body.action)
+            elif body.action in {"wake", "cancel"} | PTT_ACTIONS:
+                controller.command(
+                    body.action, gesture=body.gesture, capture_epoch=body.capture_epoch
+                )
             else:
                 raise HTTPException(400, "UNKNOWN_ACTION")
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
         except RuntimeError as error:
             raise HTTPException(409, str(error)) from error
         return {"ok": True}
