@@ -93,7 +93,7 @@ async function eventually(read, matches, message, timeout = 10000) {
   assert.fail(message);
 }
 
-test("a delayed main-window release cannot stop a new mini-window capture", {timeout: 45000}, async t => {
+async function demo(t) {
   // Keep configuration, demo audio, options and authentication strictly in this fixture.
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "siling-ptt-"));
   const ready = path.join(temporary, "ready.json");
@@ -137,6 +137,11 @@ test("a delayed main-window release cannot stop a new mini-window capture", {tim
   const control = action => fetch(info.url + "/api/control",
     {method: "POST", headers, body: JSON.stringify({action})});
   browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
+  return {browser, info, status, control, release, releaseGate};
+}
+
+test("a delayed main-window release cannot stop a new mini-window capture", {timeout: 45000}, async t => {
+  const {browser, info, status, control, release, releaseGate} = await demo(t);
   const primary = await browser.newPage({viewport: {width: 540, height: 650}});
   const mini = await browser.newPage({viewport: {width: 320, height: 190}});
   const errors = [];
@@ -204,3 +209,55 @@ test("a delayed main-window release cannot stop a new mini-window capture", {tim
   await eventually(status, s => s.state === "IDLE", "mini release did not end its own hold");
   assert.deepEqual(errors, []);
 });
+
+for (const delayedStart of [true, false]) {
+  const scenario = delayedStart ? "a delayed start acknowledgement" : "a lost stop and first fallback cancel";
+  test("release ends recording despite " + scenario, {timeout: 30000}, async t => {
+    const {browser, info, status, release, releaseGate} = await demo(t);
+    const page = await browser.newPage();
+    const errors = [], actions = [];
+    page.on("pageerror", error => errors.push(error.message));
+    let dropped = 0;
+    await page.route("**/api/control", async route => {
+      const body = route.request().postDataJSON();
+      actions.push(body);
+      if (body.action === "ptt_start" && delayedStart) {
+        // The service has the press, but the browser has no reply yet.
+        const response = await route.fetch();
+        await releaseGate;
+        return route.fulfill({response});
+      }
+      // Status polls deliberately keep succeeding. There is no reconnect
+      // transition to drive a pending cancellation.
+      if (!delayedStart && body.action !== "ptt_start" && dropped < 2) {
+        dropped++;
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await page.goto(info.url + "/#token=" + info.token);
+    const button = page.getByRole("button", {name: "按住说话 / 打断", exact: true});
+    await page.waitForFunction(() => !document.querySelector(".push-to-talk").disabled);
+    await button.focus();
+    await page.keyboard.down("Space");
+    await eventually(status, s => s.state === "LISTENING", "press was not accepted");
+    await page.keyboard.up("Space");
+    try {
+      const stopped = await eventually(status, s => s.state === "IDLE",
+        "still recording 2s after release", 2000);
+      assert.equal(await button.getAttribute("aria-pressed"), "false");
+      const [start, ...finished] = actions;
+      assert.equal(start.action, "ptt_start");
+      assert.deepEqual(finished.map(a => a.action),
+        delayedStart ? ["ptt_stop"] : ["ptt_stop", "ptt_cancel", "ptt_cancel"]);
+      for (const action of finished) assert.deepEqual(action, {...start, action: action.action});
+      if (!delayedStart) assert.equal(stopped.events.some(e => e.type === "transcript"), false);
+    } finally {
+      release();
+    }
+    await sleep(300);
+    assert.equal((await status()).state, "IDLE");
+    assert.equal(actions.length, delayedStart ? 2 : 4);
+    assert.deepEqual(errors, []);
+  });
+}

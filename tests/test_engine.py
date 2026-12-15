@@ -164,6 +164,34 @@ def test_push_to_talk_keeps_listening_during_pause_until_release(rig):
     assert backend.calls == 1 and engine.state == State.IDLE
 
 
+def test_reconnect_does_not_keep_push_to_talk_for_the_next_keyword(rig):
+    engine, backend, events = rig
+    engine.begin_ptt()
+    feed(engine, 0.5, True)
+    engine.fail("DEVICE_DISCONNECTED")
+    engine.start()
+    backend.trigger = True
+    feed(engine, 0.032)
+    feed(engine, 0.5, True)
+    engine.end_ptt()  # A late release belongs to the disconnected microphone.
+    assert engine.state == State.LISTENING and backend.calls == 0
+    feed(engine, 1)
+    assert backend.calls == 1 and engine.state == State.IDLE
+    assert [e["reason"] for e in events if e["type"] == "endpoint"] == ["silence"]
+    assert [e["session"] for e in events if e["type"] == "transcript"] == [2]
+
+
+def test_restart_without_a_release_restores_no_speech_timeout(rig):
+    engine, backend, events = rig
+    engine.begin_ptt()
+    feed(engine, 0.5, True)
+    engine.start()
+    engine.wake()
+    feed(engine, 6.5)
+    assert engine.state == State.IDLE and backend.calls == 0
+    assert [e["reason"] for e in events if e["type"] == "endpoint"] == ["no_speech"]
+
+
 def test_push_to_talk_is_still_time_bounded(rig):
     engine, backend, _ = rig
     engine.begin_ptt()
