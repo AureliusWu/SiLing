@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import type {GestureAction} from "../../../packages/contracts";
 
 type Source = number | "keyboard";
-type Press = {source: Source; id: string; epoch: string; started: Promise<void>};
+type Press = {source: Source; id: string; epoch: string; retries: number};
 
 export function PushToTalk({ready, captureEpoch, control, mini = false}: {
   ready: boolean;
@@ -13,29 +13,30 @@ export function PushToTalk({ready, captureEpoch, control, mini = false}: {
   const [held, setHeld] = useState(false);
   const active = useRef<Press | null>(null);
   const ending = useRef<Press | null>(null);
-  const pendingCancel = useRef<Press | null>(null);
+  const pendingCancels = useRef(new Map<Press, number>());
 
   const cancel = useCallback((press: Press) => {
-    // A lost start reply does not prove the service never started recording.
-    // Retrying only this gesture is safe even after another window takes over.
-    void press.started.catch(() => {}).then(() => control("ptt_cancel", press.id, press.epoch))
-      .then(() => {
-        if (pendingCancel.current === press) pendingCancel.current = null;
-      }, () => { /* If transport is down, retry when the same capture reconnects. */ });
+    pendingCancels.current.delete(press);
+    void control("ptt_cancel", press.id, press.epoch).catch(() => {
+      // Back off through the maximum 30s recording window. Never retry
+      // a start, or send a global stop that could silence another window.
+      if (press.retries >= 11) return;
+      const delay = Math.min(150 * 2 ** press.retries++, 5000);
+      pendingCancels.current.set(press, performance.now() + delay);
+    });
   }, [control]);
 
   function start(source: Source) {
     if (!ready || !captureEpoch || active.current || ending.current) return;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2, "0")).join("");
-    const press = {source, id, epoch: captureEpoch, started: control("ptt_start", id, captureEpoch)};
+    const press = {source, id, epoch: captureEpoch, retries: 0};
     active.current = press;
     setHeld(true);
-    void press.started.catch(() => {
+    void control("ptt_start", id, captureEpoch).catch(() => {
       if (active.current !== press) return;
       active.current = null;
       setHeld(false);
-      pendingCancel.current = press;
       cancel(press);
     });
   }
@@ -46,9 +47,10 @@ export function PushToTalk({ready, captureEpoch, control, mini = false}: {
     active.current = null;
     ending.current = press;
     setHeld(false);
-    void press.started.then(() => control(action, press.id, press.epoch)).catch(() => {
+    // Do not wait for the start reply while the user is no longer holding.
+    // The service remembers even a release delivered before its start.
+    void control(action, press.id, press.epoch).catch(() => {
       if (ending.current !== press) return;
-      pendingCancel.current = press;
       cancel(press);
     }).finally(() => {
       if (ending.current === press) ending.current = null;
@@ -60,15 +62,18 @@ export function PushToTalk({ready, captureEpoch, control, mini = false}: {
     if (press && (!ready || press.epoch !== captureEpoch)) {
       active.current = ending.current = null;
       setHeld(false);
-      if (press.epoch === captureEpoch) {
-        pendingCancel.current = press;
-        cancel(press);
-      }
+      if (press.epoch === captureEpoch) cancel(press);
     }
-    const retry = pendingCancel.current;
-    if (retry && retry.epoch !== captureEpoch) pendingCancel.current = null;
-    else if (retry && ready) cancel(retry);
   }, [ready, captureEpoch, cancel]);
+
+  // Each status poll renders this control even if ready never toggles.
+  // Only failed requests enter the map; a retry is removed before sending.
+  useEffect(() => {
+    for (const [press, retryAt] of pendingCancels.current) {
+      if (press.epoch !== captureEpoch) pendingCancels.current.delete(press);
+      else if (ready && performance.now() >= retryAt) cancel(press);
+    }
+  });
 
   useEffect(() => {
     const onBlur = () => finish("ptt_cancel");
